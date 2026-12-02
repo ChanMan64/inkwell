@@ -1,20 +1,18 @@
 // server/src/services/auth.service.js
 //
-// Implements processing narratives exactly, in order.
+// Implements Section 5.2's processing narratives exactly, in order.
 
 import bcrypt from "bcrypt";
 import { UserRepository } from "../repositories/user.repository.js";
 import { assertNonEmpty, ValidationError } from "../utils/validation.js";
 import { TokenService } from "./token.service.js";
 import { logger } from "../lib/logger.js";
+import { toPublicUser } from "../dto/user.dto.js";
 
 class EmailAlreadyRegisteredError extends Error {}
 class WeakPasswordError extends Error {}
 class InvalidCredentialsError extends Error {}
 
-// Section 4.5's "Magic Numbers" anti-pattern, corrected: the bcrypt
-// cost factor and minimum password length are now named constants,
-// not bare literals a future reader would have to guess the meaning of.
 const BCRYPT_COST_FACTOR = 10; // see Lecture 15 for the security tradeoff this number encodes
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -39,15 +37,16 @@ export const AuthService = {
     try {
       user = await UserRepository.create({ email, displayName, passwordHash });
     } catch (err) {
-      // Defense in depth (Lecture 4): the DB's @unique
+      // Defense in depth (Lecture 4, Section 6.2): the DB's @unique
       // constraint may reject a race-condition duplicate that slipped
-      // past the check above.
+      // past the check above (Section 4.4's concurrency note).
       throw new EmailAlreadyRegisteredError();
     }
 
     const tokens = TokenService.issueTokens(user);
-    const userPublic = { id: user.id, email: user.email, displayName: user.displayName };
-    return { user: userPublic, ...tokens };
+    // Lecture 22: return only the public fields (Lecture 16's DTO), never
+    // the database row, which includes passwordHash and email.
+    return { user: toPublicUser(user), ...tokens };
   },
 
   async login({ email, password }) {
@@ -56,13 +55,15 @@ export const AuthService = {
       // fix: a structured, leveled, machine-parseable log
       // line — searchable by "event" or "email" once aggregated
       // , not just a free-form sentence buried in scrollback.
-      logger.warn({ event: "auth.login.failed", email }, "Failed login attempt");
+      logger.warn(
+        { event: "auth.login.failed", email },
+        "Failed login attempt",
+      );
       throw new InvalidCredentialsError();
     }
 
     const tokens = TokenService.issueTokens(user);
-    const userPublic = { id: user.id, email: user.email, displayName: user.displayName };
-    return { user: userPublic, ...tokens };
+    return { user: toPublicUser(user), ...tokens };
   },
 };
 
